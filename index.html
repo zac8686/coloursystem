@@ -42,6 +42,7 @@ label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
 .auto{border-color:var(--ok)!important;box-shadow:0 0 0 1px var(--ok) inset}
 .need{border-color:#e8a200!important;box-shadow:0 0 0 1px #e8a200 inset}
 #dlg form{max-height:86vh;overflow:auto}
+.del.sure{background:var(--acc);border-color:var(--acc);color:#fff}
 .addnew{border:1px dashed var(--acc);color:var(--acc);font-weight:800;text-align:left}
 #preview{max-width:100%;max-height:260px;border-radius:10px;display:none;margin:12px auto 0}
 .status{margin:12px 0 0;color:var(--mute)}
@@ -118,7 +119,8 @@ dialog::backdrop{background:rgba(7,15,38,.55)}
 <section id="v-history" class="hidden">
   <div class="card">
     <input id="hq" placeholder="Search colour code or colour">
-    <div class="scroll"><table><thead><tr><th>When</th><th>Move</th><th>Colour code</th><th>Colour</th><th>Batch</th><th>By</th><th>Photo</th></tr></thead><tbody id="hBody"></tbody></table></div>
+    <p id="hMsg" class="status" style="margin:8px 0"></p>
+    <div class="scroll"><table><thead><tr><th>When</th><th>Move</th><th>Colour code</th><th>Colour</th><th>Batch</th><th>By</th><th>Photo</th><th id="hDelH" class="hidden"></th></tr></thead><tbody id="hBody"></tbody></table></div>
   </div>
 </section>
 </main>
@@ -570,21 +572,37 @@ $('bForm').addEventListener('submit', async e => {
 });
 
 // ---------- History page ----------
-let hist = [];
+let hist = [], me = '', delArm = null;
+const ADMIN = 'acc.zac69@gmail.com';
+const isAdmin = () => me === ADMIN;
 async function loadHistory() {
-  $('hBody').innerHTML = '<tr><td colspan="7">Loading…</td></tr>';
+  $('hBody').innerHTML = '<tr><td colspan="8">Loading…</td></tr>'; $('hMsg').textContent = '';
   const { data, error } = await sb.from('movements').select('id, created_at, direction, qty, photo_path, note, created_by_email, batches(colour_code, colour, batch_date)').order('created_at', { ascending: false }).limit(500);
   if (error) { $('hBody').innerHTML = `<tr><td colspan="7">${esc(error.message)}</td></tr>`; return; }
   hist = data; renderHistory();
 }
 function renderHistory() {
+  $('hDelH').classList.toggle('hidden', !isAdmin());
   const q = $('hq').value.trim().toLowerCase();
   const list = hist.filter(m => !q || [m.batches?.colour_code, m.batches?.colour].join(' ').toLowerCase().includes(q));
-  $('hBody').innerHTML = list.map(m => `<tr><td>${esc(fmtTime(m.created_at))}</td><td><span class="tag ${m.direction === 'in' ? 'in' : 'out'}">${m.direction === 'in' ? 'IN' : 'OUT'} ${esc(m.qty)}</span></td><td><b>${esc(m.batches?.colour_code)}</b></td><td>${esc(m.batches?.colour)}</td><td>${esc(fmtDate(m.batches?.batch_date))}</td><td>${esc(m.created_by_email)}${m.note ? '<br><small>' + esc(m.note) + '</small>' : ''}</td><td>${m.photo_path ? `<button type="button" data-photo="${esc(m.photo_path)}">View</button>` : ''}</td></tr>`).join('')
+  $('hBody').innerHTML = list.map(m => `<tr><td>${esc(fmtTime(m.created_at))}</td><td><span class="tag ${m.direction === 'in' ? 'in' : 'out'}">${m.direction === 'in' ? 'IN' : 'OUT'} ${esc(m.qty)}</span></td><td><b>${esc(m.batches?.colour_code)}</b></td><td>${esc(m.batches?.colour)}</td><td>${esc(fmtDate(m.batches?.batch_date))}</td><td>${esc(m.created_by_email)}${m.note ? '<br><small>' + esc(m.note) + '</small>' : ''}</td><td>${m.photo_path ? `<button type="button" data-photo="${esc(m.photo_path)}">View</button>` : ''}</td>${isAdmin() ? `<td><button type="button" class="del${delArm === m.id ? ' sure' : ''}" data-del="${m.id}">${delArm === m.id ? 'Confirm delete' : 'Delete'}</button></td>` : ''}</tr>`).join('')
     || '<tr><td colspan="7">No movements yet.</td></tr>';
 }
 $('hq').addEventListener('input', renderHistory);
 $('hBody').addEventListener('click', async e => {
+  const d = e.target.closest('[data-del]');
+  if (d && isAdmin()) {
+    const id = +d.dataset.del;
+    if (delArm !== id) { delArm = id; renderHistory(); setTimeout(() => { if (delArm === id) { delArm = null; renderHistory(); } }, 4000); return; }
+    delArm = null; d.disabled = true; d.textContent = 'Deleting…';
+    const { data, error } = await sb.rpc('delete_movement', { p_id: id });
+    if (error) { d.disabled = false; d.textContent = 'Delete'; $('hMsg').textContent = 'Not deleted: ' + error.message; return; }
+    if (data?.photo_path) sb.storage.from('movement-photos').remove([data.photo_path]);
+    if (lastMove?.id === id) { lastMove = null; $('result').innerHTML = ''; }
+    loadBatches(); await loadHistory();
+    $('hMsg').textContent = `Record deleted. Batch quantity is now ${data.new_qty}.`;
+    return;
+  }
   const b = e.target.closest('[data-photo]'); if (!b) return;
   const { data, error } = await sb.storage.from('movement-photos').createSignedUrl(b.dataset.photo, 300);
   if (error) return;
@@ -611,6 +629,7 @@ let reloadTimer;
 sb.auth.onAuthStateChange((_event, session) => {
   setTimeout(() => {
     const signedIn = !!session;
+    me = (session?.user?.email || '').toLowerCase();
     $('login').classList.toggle('hidden', signedIn);
     $('nav').classList.toggle('hidden', !signedIn);
     if (signedIn && !started) {

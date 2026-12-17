@@ -94,7 +94,7 @@ dialog::backdrop{background:rgba(7,15,38,.55)}
       <label class="shot">Upload photo<input id="photo" type="file" accept="image/*"></label>
     </div>
     <img id="preview" alt="Photo of the label">
-    <p id="status" class="status">Choose IN or OUT, tap Open camera, then Capture the whole label on the tin. A new item code or a new batch date opens a form already filled in from the label.</p>
+    <p id="status" class="status">Choose IN or OUT, tap Open camera, then Capture the whole label on the tin. With Record automatically on, new items and new batches are saved straight from the label; tap Edit details afterwards if anything needs changing.</p>
     <div id="result"></div>
     <div id="picker" class="hidden">
       <label style="margin-top:12px">Find the batch<input id="pickQ" placeholder="Colour code or colour name"></label>
@@ -346,7 +346,9 @@ async function scanShot({ canvas, blob }) {
     const known = codes.filter(c => byCode.has(c));
     if (!codes.length) { say('No item code found in the photo. Capture again closer to the label, pick the batch below, or add a new item.'); return openPicker(''); }
     if (!known.length) {
-      say(`New item ${codes[0]}: details filled in from the label. Check them and tap Save.`);
+      if (mode === 'out') { say(`${codes[0]} is not in the system yet, so nothing can be taken OUT. Switch to IN and capture again to add it.`); return openPicker(codes[0]); }
+      if ($('auto').checked && info.colour) return quickAdd(codes[0], info, null);
+      say(`New item ${codes[0]}: details filled in from the label.${info.colour ? ' Check them and tap Save.' : ' The colour name could not be read; type it and tap Save.'}`);
       openPicker(codes[0]);
       return openBatch(null, { code: codes[0], info });
     }
@@ -354,6 +356,7 @@ async function scanShot({ canvas, blob }) {
     const code = known[0], list = byCode.get(code);
     // A label with a batch date that is not in the system yet is a new batch of a known colour
     if (mode === 'in' && info.date && !list.some(b => b.batch_date === info.date)) {
+      if ($('auto').checked) return quickAdd(code, info, list[0]);
       say(`${code}: batch date ${fmtDate(info.date)} is new. Details filled in from the label; check them and tap Save to add the new batch.`);
       openPicker(code);
       return openBatch(null, { code, info, like: list[0] });
@@ -367,6 +370,25 @@ async function scanShot({ canvas, blob }) {
     say('Could not read the photo: ' + (err.message || err) + '. Pick the batch below.');
     openPicker('');
   }
+}
+
+// Save a new item / new batch straight from the label, then record the quantity IN with the photo
+async function quickAdd(code, info, like) {
+  const row = {
+    supplier: info.supplier || like?.supplier || 'SEIKOTECH',
+    colour_code: code,
+    colour: (info.colour || like?.colour || '').toUpperCase(),
+    colour_system: info.system || like?.colour_system || null,
+    min_dft: info.dft ?? like?.min_dft ?? null,
+    batch_date: info.date || today(),
+    project: null,
+    qty: 0
+  };
+  say('Saving new ' + (like ? 'batch' : 'item') + ' ' + code + '…');
+  const { data, error } = await sb.from('batches').insert(row).select().single();
+  if (error) { say('Could not add ' + code + ': ' + error.message); return openBatch(null, { code, info, like }); }
+  batches.push(data); indexBatches();
+  await record(data, like ? 'New batch' : 'New item');
 }
 
 function openPicker(q) { $('picker').classList.remove('hidden'); $('pickQ').value = q; renderPick(); }
@@ -399,7 +421,7 @@ $('pickList').addEventListener('click', async e => {
   }
 });
 
-async function record(b) {
+async function record(b, tag) {
   if (!b) return;
   const q = getQty();
   if (mode === 'out' && b.qty < q) { say(`Only ${b.qty} left in that batch.`); return openPicker(normCode(b.colour_code)); }
@@ -415,7 +437,7 @@ async function record(b) {
     if (error) throw error;
     lastMove = { ...data, batch: b };
     $('picker').classList.add('hidden');
-    $('result').innerHTML = `<div class="done ${data.direction === 'in' ? 'in' : 'out'}"><strong>${data.direction === 'in' ? 'IN' : 'OUT'} ${esc(data.qty)} × ${esc(b.colour_code)} ${esc(b.colour)}</strong><br>Batch ${esc(fmtDate(b.batch_date) || 'no date')} · now ${esc(data.new_qty)} left<div class="row" style="margin-top:10px"><button type="button" id="undo">Undo</button><button type="button" id="other">Wrong batch? Pick another</button></div></div>`;
+    $('result').innerHTML = `<div class="done ${data.direction === 'in' ? 'in' : 'out'}">${tag ? `<span class="tag in">${esc(tag)}</span> ` : ''}<strong>${data.direction === 'in' ? 'IN' : 'OUT'} ${esc(data.qty)} × ${esc(b.colour_code)} ${esc(b.colour)}</strong><br>${esc(b.supplier)} · ${esc(b.colour_system || '')}${b.min_dft != null ? ' · DFT ' + esc(b.min_dft) : ''} · batch ${esc(fmtDate(b.batch_date) || 'no date')} · now ${esc(data.new_qty)} left<div class="row" style="margin-top:10px"><button type="button" id="undo">Undo</button><button type="button" id="other">Wrong batch? Pick another</button><button type="button" id="editB">Edit details</button></div></div>`;
     say('Saved.');
     loadBatches();
   } catch (err) {
@@ -426,6 +448,7 @@ async function record(b) {
 
 $('result').addEventListener('click', async e => {
   const id = e.target.id;
+  if (id === 'editB' && lastMove) return openBatch(batches.find(x => x.id === lastMove.batch.id) || lastMove.batch);
   if (!lastMove || (id !== 'undo' && id !== 'other')) return;
   e.target.disabled = true;
   const m = lastMove;
@@ -535,7 +558,7 @@ $('bForm').addEventListener('submit', async e => {
     if (error) { $('bMsg').textContent = error.message; return; }
     $('dlg').close(); fromScan = null;
     batches.push(data); indexBatches();
-    if (startQty > 0) { $('qty').value = startQty; setMode('in'); await record(data); say(`New item ${data.colour_code} added and ${startQty} recorded IN.`); }
+    if (startQty > 0) { $('qty').value = startQty; setMode('in'); await record(data, 'New'); say(`${data.colour_code} added and ${startQty} recorded IN.`); }
     else { $('picker').classList.add('hidden'); say(`New item ${data.colour_code} added with quantity 0.`); loadBatches(); }
     return;
   }

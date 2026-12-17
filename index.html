@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock portal</title>
+<script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<style>
+:root{--bg:#eef1f7;--panel:#fff;--ink:#0b1f4b;--mute:#5a6788;--line:#dde2ee;--band:#0b1f4b;--acc:#e0115f;--ok:#0d7a4f}
+@media (prefers-color-scheme:dark){:root{--bg:#070f26;--panel:#0f1d42;--ink:#e8ecf7;--mute:#9aa6c6;--line:#22325c;--ok:#2fae78}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--band);color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:20px;margin:0;flex:1}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav button{background:transparent;color:#dfe6f7;border:1px solid rgba(255,255,255,.3)}
+nav button.on{background:#fff;color:#0b1f4b}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--panel);border-radius:14px;padding:16px;box-shadow:0 6px 20px rgba(11,31,75,.08);margin-bottom:16px}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input,select{font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);min-height:44px;width:100%}
+label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.mode{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mode button{min-height:72px;font-size:24px;font-weight:800}
+#mIn.on{background:var(--ok);border-color:var(--ok);color:#fff}
+#mOut.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.qty{display:flex;gap:8px;align-items:center}
+.qty input{width:84px;text-align:center}
+.qty button{min-width:44px;padding:0}
+.shot{display:block;text-align:center;padding:26px 12px;border:2px dashed var(--line);border-radius:14px;font-weight:800;font-size:19px;color:var(--ink);cursor:pointer}
+.shot input{display:none}
+#preview{max-width:100%;max-height:260px;border-radius:10px;display:none;margin:12px auto 0}
+.status{margin:12px 0 0;color:var(--mute)}
+.done{border:1px solid var(--line);border-left-width:6px;border-radius:12px;padding:12px 14px;margin-top:12px}
+.done.in{border-left-color:var(--ok)}.done.out{border-left-color:var(--acc)}
+.pick{display:grid;gap:8px;margin-top:10px}
+.pick .row button:first-child{flex:1;text-align:left;padding:8px 12px;min-height:44px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;color:var(--mute);border-bottom:2px solid var(--line);padding:8px 6px;white-space:nowrap;cursor:pointer}
+td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
+td .row{flex-wrap:nowrap;gap:6px}
+td button{min-height:36px;padding:0 10px}
+.low{color:var(--acc);font-weight:800}
+.tag{font-size:12px;font-weight:800;padding:2px 8px;border-radius:99px;color:#fff;white-space:nowrap}
+.tag.in{background:var(--ok)}.tag.out{background:var(--acc)}
+.hidden{display:none!important}
+.scroll{overflow-x:auto}
+dialog{border:0;border-radius:14px;padding:20px;background:var(--panel);color:var(--ink);max-width:94vw}
+dialog::backdrop{background:rgba(7,15,38,.55)}
+</style>
+</head>
+<body>
+<header><h1>Stock portal</h1>
+<nav id="nav" class="hidden"><button data-v="scan" class="on">Scan</button><button data-v="stock">Stock</button><button data-v="history">History</button><button id="signOut">Sign out</button></nav></header>
+<main>
+
+<section id="login" class="card hidden" style="max-width:420px;margin:24px auto">
+  <h2 style="margin-top:0">Sign in</h2>
+  <form id="loginForm" class="pick">
+    <label>Email<input id="email" type="email" required autocomplete="username"></label>
+    <label>Password<input id="pw" type="password" required autocomplete="current-password"></label>
+    <button class="pri" type="submit">Sign in</button>
+    <p id="loginMsg" class="status"></p>
+  </form>
+</section>
+
+<section id="v-scan" class="hidden">
+  <div class="card">
+    <div class="mode"><button id="mIn" type="button">IN</button><button id="mOut" type="button" class="on">OUT</button></div>
+    <div class="row" style="margin-top:14px;justify-content:space-between">
+      <div class="row"><span>Quantity</span>
+        <div class="qty"><button id="qMinus" type="button" aria-label="Less">−</button><input id="qty" type="number" min="1" value="1" aria-label="Quantity"><button id="qPlus" type="button" aria-label="More">+</button></div></div>
+      <label class="row" style="color:var(--ink);font-size:16px"><input id="auto" type="checkbox" checked style="width:22px;min-height:22px"> Record automatically</label>
+    </div>
+  </div>
+  <div class="card">
+    <label class="shot">Take photo of the label<input id="photo" type="file" accept="image/*" capture="environment"></label>
+    <img id="preview" alt="Photo of the label">
+    <p id="status" class="status">Choose IN or OUT, then take a clear photo of the colour code on the tin, for example ST/MET/005.</p>
+    <div id="result"></div>
+    <div id="picker" class="hidden">
+      <label style="margin-top:12px">Find the batch<input id="pickQ" placeholder="Colour code or colour name"></label>
+      <div id="pickList" class="pick"></div>
+    </div>
+  </div>
+</section>
+
+<section id="v-stock" class="hidden">
+  <div class="card">
+    <div class="row">
+      <input id="sq" placeholder="Search supplier, colour code, colour or project" style="flex:1 1 240px;width:auto">
+      <select id="sType" style="width:auto"><option value="">All types</option><option>MET</option><option>MICA</option><option>SOLID</option></select>
+      <button id="addBatch" class="pri" type="button">Add batch</button>
+    </div>
+    <p class="status" id="stockInfo">Loading…</p>
+    <div class="scroll"><table><thead><tr id="sHead"></tr></thead><tbody id="sBody"></tbody></table></div>
+  </div>
+</section>
+
+<section id="v-history" class="hidden">
+  <div class="card">
+    <input id="hq" placeholder="Search colour code or colour">
+    <div class="scroll"><table><thead><tr><th>When</th><th>Move</th><th>Colour code</th><th>Colour</th><th>Batch</th><th>By</th><th>Photo</th></tr></thead><tbody id="hBody"></tbody></table></div>
+  </div>
+</section>
+</main>
+
+<dialog id="dlg">
+  <form id="bForm" class="pick" style="width:min(460px,86vw);margin:0">
+    <h3 id="bTitle" style="margin:0">Add batch</h3>
+    <label>Supplier<input id="bSup" required></label>
+    <label>Colour code<input id="bCode" required placeholder="ST/MET/005"></label>
+    <label>Colour<input id="bName" required></label>
+    <label>Colour system<input id="bSys" placeholder="3C1B"></label>
+    <label>Minimum DFT<input id="bDft" type="number" min="0"></label>
+    <label>Batch date<input id="bDate" type="date"></label>
+    <label>Project<input id="bProj"></label>
+    <label id="bQtyL">Starting quantity<input id="bQty" type="number" min="0" value="0"></label>
+    <p id="bMsg" class="status"></p>
+    <div class="row" style="justify-content:flex-end"><button type="button" id="bCancel">Cancel</button><button type="submit" class="pri">Save</button></div>
+  </form>
+</dialog>
+<dialog id="photoDlg"><img id="photoImg" alt="Photo taken for this movement" style="display:block;max-width:86vw;max-height:76vh;border-radius:10px"><div class="row" style="justify-content:flex-end;margin-top:10px"><button id="photoClose" type="button">Close</button></div></dialog>
+
+<script type="module">
+// ===== Supabase project (Colour System) =====
+const SUPABASE_URL = 'https://pgnmqakykbkgswdemsus.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_EdgqB38eV_09LX38_MrCKQ_5SVl8bXo';
+// ==========================================================
+
+const $ = id => document.getElementById(id);
+if (SUPABASE_URL.includes('YOUR-PROJECT-ID') || SUPABASE_ANON_KEY.includes('YOUR-ANON')) {
+  document.querySelector('main').innerHTML = '<div class="card"><h2>Setup needed</h2><p>Open index.html on GitHub, click the pencil to edit, and fill in SUPABASE_URL and SUPABASE_ANON_KEY near the top of the script.</p></div>';
+  throw new Error('Supabase keys not filled in');
+}
+const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const esc = s => String(s ?? '').replace(/[<>"'&]/g, c => '&#' + c.charCodeAt(0) + ';');
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtDate = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? `${+m[3]} ${MON[+m[2] - 1]} ${m[1]}` : ''; };
+const fmtTime = s => new Date(s).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const say = t => { $('status').textContent = t; };
+
+// ---------- Reading colour codes like ST/MET/005 out of text ----------
+const CODE_RE = /S\s*T\s*[\/\\|]?\s*(M\s*E\s*T|M\s*[I1l|]\s*C\s*A|S\s*[O0]\s*L\s*[I1l|]\s*D)\s*[\/\\|]?\s*([0-9OoDdQqIiLlSsBbZz]{2,3})(?![0-9])/gi;
+const fixDigit = ch => /[0-9]/.test(ch) ? ch : ({ o: '0', d: '0', q: '0', i: '1', l: '1', s: '5', b: '8', z: '2' })[ch.toLowerCase()] || '';
+function codesIn(text) {
+  const found = new Set();
+  for (const m of String(text || '').matchAll(CODE_RE)) {
+    const t = m[1].replace(/\s/g, '').toUpperCase();
+    const type = t[0] === 'S' ? 'SOLID' : t[1] === 'E' ? 'MET' : 'MICA';
+    const num = [...m[2]].map(fixDigit).join('');
+    if (num.length >= 2) found.add(`ST/${type}/${num.padStart(3, '0')}`);
+  }
+  return [...found];
+}
+const normCode = c => codesIn(c)[0] || String(c || '').toUpperCase().trim();
+const typeOf = c => normCode(c).split('/')[1] || '';
+
+// ---------- Data ----------
+let batches = [], byCode = new Map(), mode = 'out', current = null, lastMove = null, started = false, channel = null;
+function indexBatches() {
+  byCode = new Map();
+  for (const b of batches) { const k = normCode(b.colour_code); if (!byCode.has(k)) byCode.set(k, []); byCode.get(k).push(b); }
+}
+async function loadBatches() {
+  const { data, error } = await sb.from('batches').select('*').order('id').range(0, 9999);
+  if (error) { $('stockInfo').textContent = 'Could not load stock: ' + error.message; return; }
+  batches = data; indexBatches(); renderStock();
+  if (!$('picker').classList.contains('hidden')) renderPick();
+}
+
+// ---------- Scan: IN / OUT ----------
+const getQty = () => Math.max(1, Math.round(+$('qty').value || 1));
+function setMode(m) {
+  mode = m;
+  $('mIn').classList.toggle('on', m === 'in'); $('mOut').classList.toggle('on', m === 'out');
+  if (!$('picker').classList.contains('hidden')) renderPick();
+}
+$('mIn').onclick = () => setMode('in');
+$('mOut').onclick = () => setMode('out');
+$('qMinus').onclick = () => { $('qty').value = Math.max(1, getQty() - 1); };
+$('qPlus').onclick = () => { $('qty').value = getQty() + 1; };
+
+// OUT takes from the oldest batch that has enough; IN adds to the newest batch
+function pickBatch(code) {
+  const list = byCode.get(code) || [], q = getQty();
+  if (mode === 'out') return list.filter(b => b.qty >= q).sort((a, b) => (a.batch_date || '9999').localeCompare(b.batch_date || '9999') || a.id - b.id)[0] || null;
+  return [...list].sort((a, b) => (b.batch_date || '').localeCompare(a.batch_date || '') || b.id - a.id)[0] || null;
+}
+
+async function prepImage(file) {
+  let src;
+  try { src = await createImageBitmap(file); }
+  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not open the photo')); i.src = URL.createObjectURL(file); }); }
+  const k = Math.min(1, 1600 / Math.max(src.width, src.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  return { canvas: c, blob };
+}
+
+let worker = null, onProgress = () => {};
+async function readText(canvas) {
+  if (!window.Tesseract) throw new Error('The text reader did not load. Check the internet connection and reload.');
+  if (!worker) worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') onProgress(m.progress); } });
+  const { data } = await worker.recognize(canvas);
+  return data.text || '';
+}
+
+$('photo').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  $('result').innerHTML = ''; $('picker').classList.add('hidden'); lastMove = null;
+  say('Preparing photo…');
+  try {
+    const { canvas, blob } = await prepImage(file);
+    $('preview').src = URL.createObjectURL(blob); $('preview').style.display = 'block';
+    onProgress = p => say(`Reading label… ${Math.round(p * 100)}%`);
+    say('Reading label… (the first scan takes longer while the reader loads)');
+    const text = await readText(canvas);
+    const codes = codesIn(text);
+    current = { blob, text };
+    const known = codes.filter(c => byCode.has(c));
+    if (!codes.length) { say('No colour code found in the photo. Pick the batch below, or retake the photo closer to the label.'); return openPicker(''); }
+    if (!known.length) { say(`Read ${codes.join(', ')}, but it is not in the stock list. Pick the batch below, or add it on the Stock page.`); return openPicker(codes[0]); }
+    if (known.length > 1) { say(`Found more than one code (${known.join(', ')}). Pick the right batch.`); return openPicker(known[0]); }
+    const b = pickBatch(known[0]);
+    if (!b) { say(`${known[0]}: no batch has ${getQty()} in stock to take OUT. Pick a batch below.`); return openPicker(known[0]); }
+    if ($('auto').checked) return record(b);
+    say(`Found ${known[0]}. Tap the batch to record it.`); openPicker(known[0]);
+  } catch (err) {
+    say('Could not read the photo: ' + (err.message || err) + '. Pick the batch below.');
+    openPicker('');
+  }
+});
+
+function openPicker(q) { $('picker').classList.remove('hidden'); $('pickQ').value = q; renderPick(); }
+function renderPick() {
+  const q = $('pickQ').value.trim().toUpperCase(), nq = codesIn(q)[0];
+  const list = batches
+    .filter(b => !q || (nq ? normCode(b.colour_code) === nq : (b.colour_code + ' ' + b.colour).toUpperCase().includes(q)))
+    .sort((a, b) => a.colour_code.localeCompare(b.colour_code, undefined, { numeric: true }) || (a.batch_date || '').localeCompare(b.batch_date || ''))
+    .slice(0, 40);
+  $('pickList').innerHTML = list.map(b => `<div class="row"><button type="button" data-pick="${b.id}"><b>${esc(b.colour_code)}</b> · ${esc(b.colour)} · batch ${esc(fmtDate(b.batch_date) || 'no date')} · qty ${esc(b.qty)}</button>${mode === 'in' ? `<button type="button" data-new="${b.id}">New batch today</button>` : ''}</div>`).join('')
+    || '<p class="status">No matching batch. Add it on the Stock page first.</p>';
+}
+$('pickQ').addEventListener('input', renderPick);
+$('pickList').addEventListener('click', async e => {
+  const p = e.target.closest('[data-pick]'), n = e.target.closest('[data-new]');
+  if (p) return record(batches.find(b => String(b.id) === p.dataset.pick));
+  if (n) {
+    const s = batches.find(b => String(b.id) === n.dataset.new);
+    const { data, error } = await sb.from('batches').insert({ supplier: s.supplier, colour_code: s.colour_code, colour: s.colour, colour_system: s.colour_system, min_dft: s.min_dft, project: s.project, batch_date: today(), qty: 0 }).select().single();
+    if (error) return say('Could not create the batch: ' + error.message);
+    batches.push(data); indexBatches();
+    return record(data);
+  }
+});
+
+async function record(b) {
+  if (!b) return;
+  const q = getQty();
+  if (mode === 'out' && b.qty < q) { say(`Only ${b.qty} left in that batch.`); return openPicker(normCode(b.colour_code)); }
+  say('Saving…');
+  let path = null;
+  try {
+    if (current?.blob) {
+      path = `${today().slice(0, 7)}/${crypto.randomUUID()}.jpg`;
+      const up = await sb.storage.from('movement-photos').upload(path, current.blob, { contentType: 'image/jpeg' });
+      if (up.error) throw up.error;
+    }
+    const { data, error } = await sb.rpc('record_movement', { p_batch_id: b.id, p_direction: mode, p_qty: q, p_photo_path: path, p_detected_text: current?.text ? current.text.slice(0, 2000) : null, p_note: null });
+    if (error) throw error;
+    lastMove = { ...data, batch: b };
+    $('picker').classList.add('hidden');
+    $('result').innerHTML = `<div class="done ${data.direction === 'in' ? 'in' : 'out'}"><strong>${data.direction === 'in' ? 'IN' : 'OUT'} ${esc(data.qty)} × ${esc(b.colour_code)} ${esc(b.colour)}</strong><br>Batch ${esc(fmtDate(b.batch_date) || 'no date')} · now ${esc(data.new_qty)} left<div class="row" style="margin-top:10px"><button type="button" id="undo">Undo</button><button type="button" id="other">Wrong batch? Pick another</button></div></div>`;
+    say('Saved.');
+    loadBatches();
+  } catch (err) {
+    if (path) sb.storage.from('movement-photos').remove([path]);
+    say('Not saved: ' + (err.message || err));
+  }
+}
+
+$('result').addEventListener('click', async e => {
+  const id = e.target.id;
+  if (!lastMove || (id !== 'undo' && id !== 'other')) return;
+  e.target.disabled = true;
+  const m = lastMove;
+  const { error } = await sb.rpc('record_movement', { p_batch_id: m.batch_id, p_direction: m.direction === 'in' ? 'out' : 'in', p_qty: m.qty, p_photo_path: null, p_detected_text: null, p_note: 'Undo of #' + m.id });
+  if (error) { e.target.disabled = false; return say('Undo failed: ' + error.message); }
+  lastMove = null; $('result').innerHTML = '';
+  say('Undone.');
+  await loadBatches();
+  if (id === 'other') openPicker(normCode(m.batch.colour_code));
+});
+
+// ---------- Stock page ----------
+const COLS = [['supplier', 'Supplier'], ['colour_code', 'Colour code'], ['colour', 'Colour'], ['qty', 'Qty'], ['colour_system', 'System'], ['min_dft', 'Min DFT'], ['batch_date', 'Batch date'], ['project', 'Project'], ['', '']];
+const isNum = k => k === 'qty' || k === 'min_dft';
+let order = [{ k: 'supplier', d: 1 }, { k: 'colour_code', d: 1 }, { k: 'qty', d: -1 }];
+function cmp(a, b) {
+  for (const { k, d } of order) {
+    const c = isNum(k) ? (+a[k] || 0) - (+b[k] || 0) : String(a[k] ?? '').localeCompare(String(b[k] ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+    if (c) return c * d;
+  }
+  return 0;
+}
+function renderStock() {
+  $('sHead').innerHTML = COLS.map(([k, t]) => k ? `<th data-k="${k}">${t}${order[0].k === k ? (order[0].d > 0 ? ' ▲' : ' ▼') : ''}</th>` : '<th></th>').join('');
+  const q = $('sq').value.trim().toLowerCase(), t = $('sType').value;
+  const list = batches.filter(b => (!t || typeOf(b.colour_code) === t) && (!q || [b.supplier, b.colour_code, b.colour, b.project].join(' ').toLowerCase().includes(q))).sort(cmp);
+  $('sBody').innerHTML = list.map(b => `<tr data-id="${b.id}"><td>${esc(b.supplier)}</td><td><b>${esc(b.colour_code)}</b></td><td>${esc(b.colour)}</td><td class="${b.qty <= 1 ? 'low' : ''}">${esc(b.qty)}</td><td>${esc(b.colour_system)}</td><td>${esc(b.min_dft)}</td><td>${esc(fmtDate(b.batch_date))}</td><td>${esc(b.project)}</td><td><div class="row"><button type="button" data-a="in" title="Record 1 IN">+</button><button type="button" data-a="out" title="Record 1 OUT">−</button><button type="button" data-a="edit">Edit</button></div></td></tr>`).join('');
+  $('stockInfo').textContent = `${list.length} of ${batches.length} batches · total quantity ${list.reduce((s, b) => s + (+b.qty || 0), 0)}`;
+}
+$('sHead').addEventListener('click', e => {
+  const th = e.target.closest('[data-k]'); if (!th) return;
+  const k = th.dataset.k;
+  if (order[0].k === k) order[0].d *= -1;
+  else order = [{ k, d: isNum(k) ? -1 : 1 }, ...order.filter(o => o.k !== k)].slice(0, 3);
+  renderStock();
+});
+$('sq').addEventListener('input', renderStock);
+$('sType').addEventListener('change', renderStock);
+$('sBody').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-a]'); if (!btn) return;
+  const b = batches.find(x => String(x.id) === btn.closest('tr').dataset.id); if (!b) return;
+  if (btn.dataset.a === 'edit') return openBatch(b);
+  btn.disabled = true;
+  const { error } = await sb.rpc('record_movement', { p_batch_id: b.id, p_direction: btn.dataset.a, p_qty: 1, p_photo_path: null, p_detected_text: null, p_note: 'Manual, stock page' });
+  btn.disabled = false;
+  if (error) { $('stockInfo').textContent = 'Not saved: ' + error.message; return; }
+  loadBatches();
+});
+
+let editing = null;
+function openBatch(b) {
+  editing = b || null;
+  $('bTitle').textContent = b ? 'Edit batch' : 'Add batch';
+  $('bSup').value = b ? b.supplier : 'SEIKOTECH';
+  $('bCode').value = b ? b.colour_code : '';
+  $('bName').value = b ? b.colour : '';
+  $('bSys').value = b?.colour_system || '';
+  $('bDft').value = b?.min_dft ?? '';
+  $('bDate').value = b ? (b.batch_date || '') : today();
+  $('bProj').value = b?.project || '';
+  $('bQty').value = 0;
+  $('bQtyL').classList.toggle('hidden', !!b);
+  $('bMsg').textContent = '';
+  $('dlg').showModal();
+}
+$('addBatch').onclick = () => openBatch(null);
+$('bCancel').onclick = () => $('dlg').close();
+$('bForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const row = {
+    supplier: $('bSup').value.trim().toUpperCase(),
+    colour_code: $('bCode').value.trim().toUpperCase(),
+    colour: $('bName').value.trim().toUpperCase(),
+    colour_system: $('bSys').value.trim().toUpperCase() || null,
+    min_dft: $('bDft').value === '' ? null : +$('bDft').value,
+    batch_date: $('bDate').value || null,
+    project: $('bProj').value.trim() || null
+  };
+  if (!editing) row.qty = Math.max(0, Math.round(+$('bQty').value || 0));
+  const res = editing ? await sb.from('batches').update(row).eq('id', editing.id) : await sb.from('batches').insert(row);
+  if (res.error) { $('bMsg').textContent = res.error.message; return; }
+  $('dlg').close();
+  loadBatches();
+});
+
+// ---------- History page ----------
+let hist = [];
+async function loadHistory() {
+  $('hBody').innerHTML = '<tr><td colspan="7">Loading…</td></tr>';
+  const { data, error } = await sb.from('movements').select('id, created_at, direction, qty, photo_path, note, created_by_email, batches(colour_code, colour, batch_date)').order('created_at', { ascending: false }).limit(500);
+  if (error) { $('hBody').innerHTML = `<tr><td colspan="7">${esc(error.message)}</td></tr>`; return; }
+  hist = data; renderHistory();
+}
+function renderHistory() {
+  const q = $('hq').value.trim().toLowerCase();
+  const list = hist.filter(m => !q || [m.batches?.colour_code, m.batches?.colour].join(' ').toLowerCase().includes(q));
+  $('hBody').innerHTML = list.map(m => `<tr><td>${esc(fmtTime(m.created_at))}</td><td><span class="tag ${m.direction === 'in' ? 'in' : 'out'}">${m.direction === 'in' ? 'IN' : 'OUT'} ${esc(m.qty)}</span></td><td><b>${esc(m.batches?.colour_code)}</b></td><td>${esc(m.batches?.colour)}</td><td>${esc(fmtDate(m.batches?.batch_date))}</td><td>${esc(m.created_by_email)}${m.note ? '<br><small>' + esc(m.note) + '</small>' : ''}</td><td>${m.photo_path ? `<button type="button" data-photo="${esc(m.photo_path)}">View</button>` : ''}</td></tr>`).join('')
+    || '<tr><td colspan="7">No movements yet.</td></tr>';
+}
+$('hq').addEventListener('input', renderHistory);
+$('hBody').addEventListener('click', async e => {
+  const b = e.target.closest('[data-photo]'); if (!b) return;
+  const { data, error } = await sb.storage.from('movement-photos').createSignedUrl(b.dataset.photo, 300);
+  if (error) return;
+  $('photoImg').src = data.signedUrl; $('photoDlg').showModal();
+});
+$('photoClose').onclick = () => $('photoDlg').close();
+
+// ---------- Pages, sign in, live updates ----------
+function show(v) {
+  for (const s of ['scan', 'stock', 'history']) $('v-' + s).classList.toggle('hidden', s !== v);
+  for (const b of document.querySelectorAll('#nav [data-v]')) b.classList.toggle('on', b.dataset.v === v);
+  if (v === 'history') loadHistory();
+}
+$('nav').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) show(b.dataset.v); });
+$('signOut').onclick = () => sb.auth.signOut();
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('loginMsg').textContent = 'Signing in…';
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('pw').value });
+  $('loginMsg').textContent = error ? error.message : '';
+});
+let reloadTimer;
+sb.auth.onAuthStateChange((_event, session) => {
+  setTimeout(() => {
+    const signedIn = !!session;
+    $('login').classList.toggle('hidden', signedIn);
+    $('nav').classList.toggle('hidden', !signedIn);
+    if (signedIn && !started) {
+      started = true;
+      show('scan');
+      loadBatches();
+      channel = sb.channel('batches-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'batches' }, () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(loadBatches, 400); })
+        .subscribe();
+    }
+    if (!signedIn) {
+      started = false;
+      for (const s of ['scan', 'stock', 'history']) $('v-' + s).classList.add('hidden');
+      if (channel) { sb.removeChannel(channel); channel = null; }
+      batches = []; hist = [];
+    }
+  }, 0);
+});
+</script>
+</body>
+</html>

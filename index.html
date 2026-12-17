@@ -31,8 +31,15 @@ label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
 .qty{display:flex;gap:8px;align-items:center}
 .qty input{width:84px;text-align:center}
 .qty button{min-width:44px;padding:0}
-.shot{display:block;text-align:center;padding:26px 12px;border:2px dashed var(--line);border-radius:14px;font-weight:800;font-size:19px;color:var(--ink);cursor:pointer}
+.shot{display:inline-flex;align-items:center;justify-content:center;min-height:56px;padding:0 18px;border:1px solid var(--line);border-radius:12px;font-weight:700;font-size:16px;color:var(--ink);cursor:pointer;background:var(--panel)}
 .shot input{display:none}
+.caprow{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+#capBtn{min-height:56px;font-size:20px;font-weight:800}
+#camBox{position:relative;margin-bottom:12px;border-radius:14px;overflow:hidden;background:#000}
+#cam{display:block;width:100%;max-height:60vh;object-fit:cover}
+#camBox::after{content:"";position:absolute;left:8%;right:8%;top:38%;height:24%;border:3px solid rgba(255,255,255,.85);border-radius:10px;pointer-events:none}
+#camHint{position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 3px #000}
+.addnew{border:1px dashed var(--acc);color:var(--acc);font-weight:800;text-align:left}
 #preview{max-width:100%;max-height:260px;border-radius:10px;display:none;margin:12px auto 0}
 .status{margin:12px 0 0;color:var(--mute)}
 .done{border:1px solid var(--line);border-left-width:6px;border-radius:12px;padding:12px 14px;margin-top:12px}
@@ -78,9 +85,13 @@ dialog::backdrop{background:rgba(7,15,38,.55)}
     </div>
   </div>
   <div class="card">
-    <label class="shot">Take photo of the label<input id="photo" type="file" accept="image/*" capture="environment"></label>
+    <div id="camBox" class="hidden"><video id="cam" playsinline muted autoplay></video><div id="camHint">Fit the colour code inside the box, then tap Capture</div></div>
+    <div class="caprow">
+      <button id="capBtn" class="pri" type="button">Open camera</button>
+      <label class="shot">Upload photo<input id="photo" type="file" accept="image/*"></label>
+    </div>
     <img id="preview" alt="Photo of the label">
-    <p id="status" class="status">Choose IN or OUT, then take a clear photo of the colour code on the tin, for example ST/MET/005.</p>
+    <p id="status" class="status">Choose IN or OUT, tap Open camera, then Capture the colour code on the tin, for example ST/MET/005. A code that is not in the system can be added as a new item.</p>
     <div id="result"></div>
     <div id="picker" class="hidden">
       <label style="margin-top:12px">Find the batch<input id="pickQ" placeholder="Colour code or colour name"></label>
@@ -119,7 +130,7 @@ dialog::backdrop{background:rgba(7,15,38,.55)}
     <label>Minimum DFT<input id="bDft" type="number" min="0"></label>
     <label>Batch date<input id="bDate" type="date"></label>
     <label>Project<input id="bProj"></label>
-    <label id="bQtyL">Starting quantity<input id="bQty" type="number" min="0" value="0"></label>
+    <label id="bQtyL"><span id="bQtyT">Starting quantity</span><input id="bQty" type="number" min="0" value="0"></label>
     <p id="bMsg" class="status"></p>
     <div class="row" style="justify-content:flex-end"><button type="button" id="bCancel">Cancel</button><button type="submit" class="pri">Save</button></div>
   </form>
@@ -215,13 +226,56 @@ async function readText(canvas) {
   return data.text || '';
 }
 
+// ---------- Live camera with a Capture button ----------
+let stream = null;
+async function openCam() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('this browser cannot open the camera here');
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  $('cam').srcObject = stream;
+  await $('cam').play().catch(() => {});
+  $('camBox').classList.remove('hidden');
+  $('capBtn').textContent = 'Capture';
+}
+function stopCam() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('cam').srcObject = null;
+  $('camBox').classList.add('hidden');
+  $('capBtn').textContent = 'Open camera';
+}
+async function grabFrame() {
+  const v = $('cam');
+  if (!v.videoWidth) throw new Error('the camera is still starting, try again');
+  const k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  return { canvas: c, blob };
+}
+$('capBtn').addEventListener('click', async () => {
+  if (!stream) {
+    try { await openCam(); say('Camera on. Fit the colour code inside the box and tap Capture.'); }
+    catch (err) { stopCam(); say('Could not open the camera (' + (err.message || err) + '). Allow camera access for this site, or use Upload photo.'); }
+    return;
+  }
+  $('capBtn').disabled = true;
+  try { await scanShot(await grabFrame()); }
+  catch (err) { say('Could not capture: ' + (err.message || err)); }
+  finally { $('capBtn').disabled = false; }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
+
 $('photo').addEventListener('change', async e => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
-  $('result').innerHTML = ''; $('picker').classList.add('hidden'); lastMove = null;
   say('Preparing photo…');
+  try { await scanShot(await prepImage(file)); }
+  catch (err) { say('Could not open the photo: ' + (err.message || err)); }
+});
+
+async function scanShot({ canvas, blob }) {
+  $('result').innerHTML = ''; $('picker').classList.add('hidden'); lastMove = null;
   try {
-    const { canvas, blob } = await prepImage(file);
     $('preview').src = URL.createObjectURL(blob); $('preview').style.display = 'block';
     onProgress = p => say(`Reading label… ${Math.round(p * 100)}%`);
     say('Reading label… (the first scan takes longer while the reader loads)');
@@ -229,8 +283,8 @@ $('photo').addEventListener('change', async e => {
     const codes = codesIn(text);
     current = { blob, text };
     const known = codes.filter(c => byCode.has(c));
-    if (!codes.length) { say('No colour code found in the photo. Pick the batch below, or retake the photo closer to the label.'); return openPicker(''); }
-    if (!known.length) { say(`Read ${codes.join(', ')}, but it is not in the stock list. Pick the batch below, or add it on the Stock page.`); return openPicker(codes[0]); }
+    if (!codes.length) { say('No colour code found in the photo. Pick the batch below, capture again closer to the label, or add a new item code.'); return openPicker(''); }
+    if (!known.length) { say(`Read ${codes.join(', ')}: this item code is not in the system yet. Tap "Add new item" below to add it.`); return openPicker(codes[0]); }
     if (known.length > 1) { say(`Found more than one code (${known.join(', ')}). Pick the right batch.`); return openPicker(known[0]); }
     const b = pickBatch(known[0]);
     if (!b) { say(`${known[0]}: no batch has ${getQty()} in stock to take OUT. Pick a batch below.`); return openPicker(known[0]); }
@@ -240,7 +294,7 @@ $('photo').addEventListener('change', async e => {
     say('Could not read the photo: ' + (err.message || err) + '. Pick the batch below.');
     openPicker('');
   }
-});
+}
 
 function openPicker(q) { $('picker').classList.remove('hidden'); $('pickQ').value = q; renderPick(); }
 function renderPick() {
@@ -249,12 +303,19 @@ function renderPick() {
     .filter(b => !q || (nq ? normCode(b.colour_code) === nq : (b.colour_code + ' ' + b.colour).toUpperCase().includes(q)))
     .sort((a, b) => a.colour_code.localeCompare(b.colour_code, undefined, { numeric: true }) || (a.batch_date || '').localeCompare(b.batch_date || ''))
     .slice(0, 40);
-  $('pickList').innerHTML = list.map(b => `<div class="row"><button type="button" data-pick="${b.id}"><b>${esc(b.colour_code)}</b> · ${esc(b.colour)} · batch ${esc(fmtDate(b.batch_date) || 'no date')} · qty ${esc(b.qty)}</button>${mode === 'in' ? `<button type="button" data-new="${b.id}">New batch today</button>` : ''}</div>`).join('')
-    || '<p class="status">No matching batch. Add it on the Stock page first.</p>';
+  const exact = nq && byCode.has(nq);
+  const addBtn = `<button type="button" class="addnew" data-addnew="1">+ Add new item${q ? ' ' + esc(nq || q) : ''}${exact ? ' (another batch)' : ''}</button>`;
+  $('pickList').innerHTML = (exact ? '' : addBtn) + list.map(b =>`<div class="row"><button type="button" data-pick="${b.id}"><b>${esc(b.colour_code)}</b> · ${esc(b.colour)} · batch ${esc(fmtDate(b.batch_date) || 'no date')} · qty ${esc(b.qty)}</button>${mode === 'in' ? `<button type="button" data-new="${b.id}">New batch today</button>` : ''}</div>`).join('')
+    .concat(exact ? addBtn : '') || '';
 }
 $('pickQ').addEventListener('input', renderPick);
 $('pickList').addEventListener('click', async e => {
-  const p = e.target.closest('[data-pick]'), n = e.target.closest('[data-new]');
+  const p = e.target.closest('[data-pick]'), n = e.target.closest('[data-new]'), a = e.target.closest('[data-addnew]');
+  if (a) {
+    const q = $('pickQ').value.trim().toUpperCase();
+    const like = byCode.get(codesIn(q)[0] || '')?.[0];
+    return openBatch(null, { code: codesIn(q)[0] || q, like });
+  }
   if (p) return record(batches.find(b => String(b.id) === p.dataset.pick));
   if (n) {
     const s = batches.find(b => String(b.id) === n.dataset.new);
@@ -341,24 +402,29 @@ $('sBody').addEventListener('click', async e => {
   loadBatches();
 });
 
-let editing = null;
-function openBatch(b) {
+let editing = null, fromScan = null;
+function openBatch(b, pre) {
   editing = b || null;
-  $('bTitle').textContent = b ? 'Edit batch' : 'Add batch';
-  $('bSup').value = b ? b.supplier : 'SEIKOTECH';
-  $('bCode').value = b ? b.colour_code : '';
-  $('bName').value = b ? b.colour : '';
-  $('bSys').value = b?.colour_system || '';
-  $('bDft').value = b?.min_dft ?? '';
+  fromScan = pre || null;
+  const src = b || pre?.like || null;
+  $('bTitle').textContent = b ? 'Edit batch' : pre ? 'Add new item from scan' : 'Add batch';
+  $('bSup').value = src ? src.supplier : 'SEIKOTECH';
+  $('bCode').value = b ? b.colour_code : (pre?.code || '');
+  $('bName').value = src ? src.colour : '';
+  $('bSys').value = src?.colour_system || '';
+  $('bDft').value = src?.min_dft ?? '';
   $('bDate').value = b ? (b.batch_date || '') : today();
   $('bProj').value = b?.project || '';
-  $('bQty').value = 0;
+  $('bQty').value = pre ? getQty() : 0;
+  $('bQtyT').textContent = pre ? 'Quantity IN now (saved with the photo)' : 'Starting quantity';
   $('bQtyL').classList.toggle('hidden', !!b);
   $('bMsg').textContent = '';
+  if (!b) stopCam();
   $('dlg').showModal();
+  (pre && !src ? $('bName') : $('bCode')).focus();
 }
 $('addBatch').onclick = () => openBatch(null);
-$('bCancel').onclick = () => $('dlg').close();
+$('bCancel').onclick = () => { fromScan = null; $('dlg').close(); };
 $('bForm').addEventListener('submit', async e => {
   e.preventDefault();
   const row = {
@@ -370,7 +436,20 @@ $('bForm').addEventListener('submit', async e => {
     batch_date: $('bDate').value || null,
     project: $('bProj').value.trim() || null
   };
-  if (!editing) row.qty = Math.max(0, Math.round(+$('bQty').value || 0));
+  row.colour_code = codesIn(row.colour_code)[0] || row.colour_code;
+  const startQty = Math.max(0, Math.round(+$('bQty').value || 0));
+  if (fromScan) {
+    // New item from a scan: create it at 0, then record the quantity as an IN with the photo, so it shows in History
+    row.qty = 0;
+    const { data, error } = await sb.from('batches').insert(row).select().single();
+    if (error) { $('bMsg').textContent = error.message; return; }
+    $('dlg').close(); fromScan = null;
+    batches.push(data); indexBatches();
+    if (startQty > 0) { $('qty').value = startQty; setMode('in'); await record(data); say(`New item ${data.colour_code} added and ${startQty} recorded IN.`); }
+    else { $('picker').classList.add('hidden'); say(`New item ${data.colour_code} added with quantity 0.`); loadBatches(); }
+    return;
+  }
+  if (!editing) row.qty = startQty;
   const res = editing ? await sb.from('batches').update(row).eq('id', editing.id) : await sb.from('batches').insert(row);
   if (res.error) { $('bMsg').textContent = res.error.message; return; }
   $('dlg').close();
@@ -402,6 +481,7 @@ $('photoClose').onclick = () => $('photoDlg').close();
 
 // ---------- Pages, sign in, live updates ----------
 function show(v) {
+  if (v !== 'scan') stopCam();
   for (const s of ['scan', 'stock', 'history']) $('v-' + s).classList.toggle('hidden', s !== v);
   for (const b of document.querySelectorAll('#nav [data-v]')) b.classList.toggle('on', b.dataset.v === v);
   if (v === 'history') loadHistory();
@@ -430,6 +510,7 @@ sb.auth.onAuthStateChange((_event, session) => {
     }
     if (!signedIn) {
       started = false;
+      stopCam();
       for (const s of ['scan', 'stock', 'history']) $('v-' + s).classList.add('hidden');
       if (channel) { sb.removeChannel(channel); channel = null; }
       batches = []; hist = [];
